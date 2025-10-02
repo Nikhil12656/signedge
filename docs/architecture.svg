@@ -1,0 +1,70 @@
+<svg width="800" height="600" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="14">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#333" />
+    </marker>
+  </defs>
+
+  <style>
+    .actor { fill: #e0f2fe; stroke: #0ea5e9; }
+    .system { fill: #dcfce7; stroke: #22c55e; }
+    .player { fill: #fef9c3; stroke: #eab308; }
+    .backend { fill: #f3e8ff; stroke: #9333ea; }
+    .service { fill: #ede9fe; stroke: #8b5cf6; }
+    .label { font-weight: bold; text-anchor: middle; }
+    .desc { font-size: 11px; text-anchor: middle; fill: #555; }
+    .line-label { font-size: 10px; fill: #444; }
+  </style>
+
+  <!-- Components -->
+  <rect x="50" y="50" width="150" height="80" rx="10" class="actor" />
+  <text x="125" y="85" class="label">Admin / Manager</text>
+  <text x="125" y="105" class="desc">(Browser)</text>
+
+  <rect x="325" y="50" width="150" height="80" rx="10" class="system" />
+  <text x="400" y="85" class="label">Frontend CMS</text>
+  <text x="400" y="105" class="desc">(Next.js)</text>
+
+  <rect x="50" y="450" width="150" height="80" rx="10" class="player" />
+  <text x="125" y="485" class="label">Playback Client</text>
+  <text x="125" y="505" class="desc">(Electron + React)</text>
+
+  <!-- Supabase Backend Box -->
+  <rect x="250" y="200" width="300" height="300" rx="15" class="backend" />
+  <text x="400" y="225" class="label">Supabase Backend (Docker)</text>
+
+  <!-- Supabase Services -->
+  <rect x="275" y="250" width="120" height="50" rx="5" class="service" />
+  <text x="335" y="280" class="label">Auth</text>
+
+  <rect x="425" y="250" width="120" height="50" rx="5" class="service" />
+  <text x="485" y="280" class="label">API Gateway</text>
+  <text x="485" y="295" class="desc">(Kong)</text>
+
+  <rect x="275" y="325" width="270" height="70" rx="5" class="service" />
+  <text x="410" y="360" class="label">Database (PostgreSQL)</text>
+  <text x="410" y="375" class="desc">RPC Functions, RLS Policies</text>
+
+
+  <rect x="275" y="420" width="270" height="50" rx="5" class="service" />
+  <text x="410" y="450" class="label">Storage</text>
+  <text x="410" y="465" class="desc">(S3-compatible)</text>
+
+  <!-- Arrows -->
+  <!-- Admin -> CMS -->
+  <path d="M 205,90 H 320" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="260" y="85" class="line-label">Manages Content</text>
+
+  <!-- CMS -> Supabase -->
+  <path d="M 400,135 V 200" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="410" y="165" class="line-label" text-anchor="start">DB & Auth Ops</text>
+
+  <!-- Player -> Supabase -->
+  <path d="M 125,445 V 350 H 270" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="135" y="400" class="line-label" text-anchor="start">Pairing & Manifest Fetch</text>
+
+  <path d="M 170,450 H 270" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+  <text x="210" y="445" class="line-label">Asset Download</text>
+  <text x="210" y="455" class="line-label">(Signed URL)</text>
+
+</svg>

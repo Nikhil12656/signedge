@@ -1,0 +1,29 @@
+_format_version: "2.1"
+
+services:
+  - name: auth
+    url: http://localhost:9999 # This will be the GoTrue instance
+  - name: rest
+    url: http://localhost:3000 # This will be the PostgREST instance
+  - name: storage
+    url: http://localhost:5000 # This will be the Storage instance
+  - name: realtime
+    url: http://localhost:4000 # This will be the Realtime instance
+
+routes:
+  - name: auth-route
+    paths:
+      - /auth/v1
+    service: auth
+  - name: rest-route
+    paths:
+      - /rest/v1
+    service: rest
+  - name: storage-route
+    paths:
+      - /storage/v1
+    service: storage
+  - name: realtime-route
+    paths:
+      - /realtime/v1
+    service: realtime
