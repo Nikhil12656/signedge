@@ -1,249 +1,171 @@
 -- ----------------------------
 --  Enable necessary extensions
 -- ----------------------------
-create extension if not exists "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- ----------------------------
---  Create custom types
+--  Table Schemas
 -- ----------------------------
-create type public.app_role as enum ('admin', 'manager', 'content');
-create type public.asset_type as enum ('image', 'video', 'html', 'pdf', 'font');
-create type public.device_status as enum ('online', 'offline', 'unpaired');
 
--- ----------------------------
---  Create organizations table
--- ----------------------------
-create table public.organizations (
-    id uuid default uuid_generate_v4() not null primary key,
-    name text not null,
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    updated_at timestamp with time zone default timezone('utc'::text, now()) not null
+-- Create profiles table (extends auth.users)
+CREATE TABLE IF NOT EXISTS public.profiles (
+    id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    full_name TEXT,
+    avatar_url TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-comment on table public.organizations is 'Holds all organizations, acting as tenants.';
 
--- ----------------------------
---  Create profiles table for users
--- ----------------------------
-create table public.profiles (
-    id uuid not null primary key references auth.users(id) on delete cascade,
-    organization_id uuid not null references public.organizations(id) on delete cascade,
-    full_name text,
-    role app_role not null default 'content',
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    updated_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    unique(id, organization_id)
+-- Create media_files table first as screens references it
+CREATE TABLE IF NOT EXISTS public.media_files (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    file_name TEXT NOT NULL,
+    file_size BIGINT NOT NULL,
+    file_type TEXT NOT NULL,
+    file_url TEXT NOT NULL,
+    thumbnail_url TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-comment on table public.profiles is 'Holds user profile information and their role within an organization.';
 
--- ----------------------------
---  Function to create a new organization and an admin user for it
--- ----------------------------
-create function public.create_new_organization(org_name text, user_id uuid, user_full_name text)
-returns uuid as $$
-declare
-  org_id uuid;
-begin
-  -- Create the organization
-  insert into public.organizations (name) values (org_name) returning id into org_id;
-
-  -- Create the user profile and assign them as admin
-  insert into public.profiles (id, organization_id, full_name, role)
-  values (user_id, org_id, user_full_name, 'admin');
-
-  return org_id;
-end;
-$$ language plpgsql security definer;
-
--- ----------------------------
---  Create devices table
--- ----------------------------
-create table public.devices (
-    id uuid default uuid_generate_v4() not null primary key,
-    organization_id uuid not null references public.organizations(id) on delete cascade,
-    name text not null,
-    pairing_code text not null unique,
-    status device_status not null default 'unpaired',
-    last_seen timestamp with time zone,
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    updated_at timestamp with time zone default timezone('utc'::text, now()) not null
+-- Create screens table
+CREATE TABLE IF NOT EXISTS public.screens (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+    name TEXT NOT NULL,
+    screen_id_key TEXT UNIQUE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unpaired' CHECK (status IN ('unpaired', 'paired', 'offline')),
+    owner_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    selected_media_id UUID REFERENCES public.media_files(id) ON DELETE SET NULL,
+    content_updated_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-comment on table public.devices is 'Represents physical playback devices.';
-create index on public.devices (organization_id);
 
--- ----------------------------
---  Create assets table
--- ----------------------------
-create table public.assets (
-    id uuid default uuid_generate_v4() not null primary key,
-    organization_id uuid not null references public.organizations(id) on delete cascade,
-    name text not null,
-    type asset_type not null,
-    storage_path text not null, -- Path in Supabase storage
-    created_by uuid not null references public.profiles(id) on delete set null,
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    updated_at timestamp with time zone default timezone('utc'::text, now()) not null
+-- Create pairing_code table
+CREATE TABLE IF NOT EXISTS public.pairing_code (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    code TEXT UNIQUE NOT NULL,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-comment on table public.assets is 'Stores metadata for uploaded media files.';
-create index on public.assets (organization_id);
 
--- ----------------------------
---  Create playlists table
--- ----------------------------
-create table public.playlists (
-    id uuid default uuid_generate_v4() not null primary key,
-    organization_id uuid not null references public.organizations(id) on delete cascade,
-    name text not null,
-    created_by uuid references public.profiles(id) on delete set null,
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    updated_at timestamp with time zone default timezone('utc'::text, now()) not null
+-- Create pairing_events table
+CREATE TABLE IF NOT EXISTS public.pairing_events (
+    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    pairing_code TEXT NOT NULL,
+    target_user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    initiator_user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    event_type TEXT NOT NULL DEFAULT 'pairing_request' CHECK (event_type IN ('pairing_request', 'pairing_confirmed', 'pairing_rejected')),
+    processed BOOLEAN DEFAULT false,
+    screen_name TEXT,
+    screen_id_key TEXT,
+    content_url TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-comment on table public.playlists is 'A collection of assets to be played in sequence.';
-create index on public.playlists (organization_id);
 
 -- ----------------------------
---  Create playlist_items join table
+--  Indexes for Performance
 -- ----------------------------
-create table public.playlist_items (
-    id uuid default uuid_generate_v4() not null primary key,
-    playlist_id uuid not null references public.playlists(id) on delete cascade,
-    asset_id uuid not null references public.assets(id) on delete cascade,
-    sort_order integer not null,
-    duration_seconds integer not null default 10,
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null
-);
-comment on table public.playlist_items is 'Associates assets with playlists.';
-create index on public.playlist_items (playlist_id);
-create index on public.playlist_items (asset_id);
+CREATE INDEX IF NOT EXISTS idx_screens_owner_id ON public.screens(owner_id);
+CREATE INDEX IF NOT EXISTS idx_screens_screen_id_key ON public.screens(screen_id_key);
+CREATE INDEX IF NOT EXISTS idx_media_files_user_id ON public.media_files(user_id);
+CREATE INDEX IF NOT EXISTS idx_pairing_code_user_id ON public.pairing_code(user_id);
+CREATE INDEX IF NOT EXISTS idx_pairing_code_code ON public.pairing_code(code);
+CREATE INDEX IF NOT EXISTS idx_pairing_events_target_user_id ON public.pairing_events(target_user_id);
+CREATE INDEX IF NOT EXISTS idx_pairing_events_device_id ON public.pairing_events(device_id);
 
 -- ----------------------------
---  Create schedules table
--- ----------------------------
-create table public.schedules (
-    id uuid default uuid_generate_v4() not null primary key,
-    organization_id uuid not null references public.organizations(id) on delete cascade,
-    playlist_id uuid not null references public.playlists(id) on delete cascade,
-    device_id uuid not null references public.devices(id) on delete cascade,
-    start_time timestamp with time zone not null,
-    end_time timestamp with time zone not null,
-    created_by uuid references public.profiles(id) on delete set null,
-    created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-    unique(device_id, start_time, end_time)
-);
-comment on table public.schedules is 'Schedules a playlist to a device for a specific time window.';
-create index on public.schedules (organization_id);
-create index on public.schedules (device_id);
-
-
--- ----------------------------
---  ROW LEVEL SECURITY (RLS)
+--  Functions and Triggers
 -- ----------------------------
 
--- Helper function to get the organization ID of the currently authenticated user
-create function auth.current_user_org_id()
-returns uuid as $$
-  select organization_id from public.profiles where id = auth.uid();
-$$ language sql stable;
+-- Create updated_at trigger function
+CREATE OR REPLACE FUNCTION public.update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ language 'plpgsql';
 
--- Enable RLS on all relevant tables
-alter table public.organizations enable row level security;
-alter table public.profiles enable row level security;
-alter table public.devices enable row level security;
-alter table public.assets enable row level security;
-alter table public.playlists enable row level security;
-alter table public.playlist_items enable row level security;
-alter table public.schedules enable row level security;
+-- Add updated_at triggers to all tables
+CREATE TRIGGER update_profiles_updated_at BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_screens_updated_at BEFORE UPDATE ON public.screens FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_media_files_updated_at BEFORE UPDATE ON public.media_files FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_pairing_code_updated_at BEFORE UPDATE ON public.pairing_code FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+CREATE TRIGGER update_pairing_events_updated_at BEFORE UPDATE ON public.pairing_events FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 
--- ----------------------------
---  RLS Policies for `organizations`
--- ----------------------------
-create policy "Users can see their own organization"
-  on public.organizations for select
-  using ( id = auth.current_user_org_id() );
+-- Create function to handle new user registration
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO public.profiles (id, email, full_name, avatar_url)
+    VALUES (NEW.id, NEW.email, NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'avatar_url');
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- ----------------------------
---  RLS Policies for `profiles`
--- ----------------------------
-create policy "Users can see profiles in their own organization"
-  on public.profiles for select
-  using ( organization_id = auth.current_user_org_id() );
-
-create policy "Users can update their own profile"
-  on public.profiles for update
-  using ( id = auth.uid() );
-
-create policy "Admins can manage profiles in their organization"
-  on public.profiles for all
-  using ( organization_id = auth.current_user_org_id() and (select role from public.profiles where id = auth.uid()) = 'admin' );
+-- Create trigger for new user registration
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+    AFTER INSERT ON auth.users
+    FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
 -- ----------------------------
---  RLS Policies for `devices`
+--  Row Level Security (RLS)
 -- ----------------------------
-create policy "Users can manage devices in their own organization"
-  on public.devices for all
-  using ( organization_id = auth.current_user_org_id() );
+
+-- Enable RLS on all tables
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.screens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.media_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.pairing_code ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.pairing_events ENABLE ROW LEVEL SECURITY;
+
+-- Profiles Table Policies
+CREATE POLICY "Users can view own profile" ON public.profiles FOR SELECT USING (auth.uid() = id);
+CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
+CREATE POLICY "Users can insert own profile" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
+
+-- Screens Table Policies
+CREATE POLICY "Users can manage their own screens" ON public.screens FOR ALL USING (auth.uid() = owner_id);
+
+-- Media Files Table Policies
+CREATE POLICY "Users can manage their own media files" ON public.media_files FOR ALL USING (auth.uid() = user_id);
+
+-- Pairing Code Table Policies
+CREATE POLICY "Users can manage their own pairing codes" ON public.pairing_code FOR ALL USING (auth.uid() = user_id);
+CREATE POLICY "Authenticated users can view active pairing codes" ON public.pairing_code FOR SELECT USING (is_active = true);
+
+-- Pairing Events Table Policies
+CREATE POLICY "Users can view events they are involved in" ON public.pairing_events FOR SELECT USING (auth.uid() = target_user_id OR auth.uid() = initiator_user_id);
+CREATE POLICY "Users can insert events they initiate" ON public.pairing_events FOR INSERT WITH CHECK (auth.uid() = initiator_user_id);
+CREATE POLICY "Users can update events targeting them" ON public.pairing_events FOR UPDATE USING (auth.uid() = target_user_id);
 
 -- ----------------------------
---  RLS Policies for `assets`
+--  Storage
 -- ----------------------------
-create policy "Users can manage assets in their own organization"
-  on public.assets for all
-  using ( organization_id = auth.current_user_org_id() );
+
+-- Create Storage Bucket
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('media-files', 'media-files', true)
+ON CONFLICT (id) DO NOTHING;
+
+-- Storage RLS Policies
+CREATE POLICY "Users can manage their own folder"
+  ON storage.objects FOR ALL
+  USING (bucket_id = 'media-files' AND auth.uid()::text = (storage.foldername(name))[1])
+  WITH CHECK (bucket_id = 'media-files' AND auth.uid()::text = (storage.foldername(name))[1]);
 
 -- ----------------------------
---  RLS Policies for `playlists`
+--  Real-time
 -- ----------------------------
-create policy "Users can manage playlists in their own organization"
-  on public.playlists for all
-  using ( organization_id = auth.current_user_org_id() );
-
--- ----------------------------
---  RLS Policies for `playlist_items`
--- ----------------------------
-create policy "Users can manage playlist items in their own organization"
-  on public.playlist_items for all
-  using ( playlist_id in (select id from public.playlists where organization_id = auth.current_user_org_id()) );
-
--- ----------------------------
---  RLS Policies for `schedules`
--- ----------------------------
-create policy "Users can manage schedules in their own organization"
-  on public.schedules for all
-  using ( organization_id = auth.current_user_org_id() );
-
--- ----------------------------
---  Setup Storage Bucket
--- ----------------------------
-insert into storage.buckets (id, name, public)
-values ('assets', 'assets', false)
-on conflict (id) do nothing;
-
--- ----------------------------
--- RLS Policies for Storage
--- ----------------------------
-create policy "Users can upload assets in their organization"
-  on storage.objects for insert with check (
-    bucket_id = 'assets' and
-    (storage.foldername(name))[1] = (auth.current_user_org_id())::text
-  );
-
-create policy "Users can view assets in their own organization"
-  on storage.objects for select using (
-    bucket_id = 'assets' and
-    (storage.foldername(name))[1] = (auth.current_user_org_id())::text
-  );
-
-create policy "Users can delete assets in their own organization"
-  on storage.objects for delete using (
-    bucket_id = 'assets' and
-    (storage.foldername(name))[1] = (auth.current_user_org_id())::text
-  );
-
--- ----------------------------
---  Seed Data (Optional, for demonstration)
--- ----------------------------
--- This section can be commented out or modified for production.
--- It requires a user to exist first. You would typically create a user,
--- then call create_new_organization(org_name, user_id, user_full_name)
--- to seed the first organization and admin.
--- Example of how to do it in SQL after a user signs up:
--- SELECT create_new_organization('Default Corp', 'user-uuid-from-auth.users', 'Admin User');
+BEGIN;
+  DROP PUBLICATION IF EXISTS supabase_realtime;
+  CREATE PUBLICATION supabase_realtime FOR TABLE screens, media_files, pairing_events, pairing_code;
+COMMIT;
